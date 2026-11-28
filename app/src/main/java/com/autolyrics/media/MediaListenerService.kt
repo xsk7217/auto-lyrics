@@ -27,8 +27,8 @@ class MediaListenerService : NotificationListenerService() {
 
     private val watches = mutableMapOf<android.media.session.MediaSession.Token, Watch>()
 
-    private fun isPlaying(state: PlaybackState?) =
-        state?.state == PlaybackState.STATE_PLAYING || state?.state == PlaybackState.STATE_BUFFERING
+    /** Same rule as MediaTracker: buffering / skipping still counts as playing. */
+    private fun isPlaying(state: PlaybackState?) = state != null && state.state in MediaTracker.PLAYING_STATES
 
     private fun watchSessions(controllers: List<MediaController>?) {
         val current = controllers.orEmpty().filter { it.packageName != packageName }

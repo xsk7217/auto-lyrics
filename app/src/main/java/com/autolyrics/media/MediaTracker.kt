@@ -56,6 +56,8 @@ class MediaTracker private constructor(context: Context) {
     private var pendingMediaId: String? = null
     /** When the current song was put on screen (elapsedRealtime). */
     private var trackShownAt = 0L
+    /** A song gets one title correction at most (see CORRECTION_WINDOW_MS). */
+    private var correctionUsed = false
     private var trackChangePending = false
     private var lyricsOffsetMs: Long = 0L
 
@@ -81,6 +83,7 @@ class MediaTracker private constructor(context: Context) {
         val current = _state.value.track
         if (track.title == current?.title && track.artist == current.artist && sameDuration(track, current)) return@Runnable
         trackShownAt = SystemClock.elapsedRealtime()
+        correctionUsed = false
 
         translationJob?.cancel()
         _state.value = _state.value.copy(
@@ -258,12 +261,19 @@ class MediaTracker private constructor(context: Context) {
         // a moment later the localized one ("玻璃") once its server answers. A change
         // of the same song this early is a correction: take it and search again.
         // Later changes are lyric-in-title players and stay ignored below.
-        if (current != null && !trackChangePending &&
-            SystemClock.elapsedRealtime() - trackShownAt < CORRECTION_WINDOW_MS &&
+        // Only once per song, and only at the very start of playback: a player
+        // picked up mid-song, or a song whose first lyric line comes early, must
+        // not get a lyric line (Morphe "MediaSession lyrics") stuck as its title.
+        if (current != null && !trackChangePending && !correctionUsed && inCorrectionWindow() &&
             (newTrack.title != current.title || newTrack.artist != current.artist) &&
             ((mediaId != null && mediaId == currentMediaId) || isSameSong(newTrack, current))
         ) {
-            if (art != null && _state.value.albumArt == null) _state.value = _state.value.copy(albumArt = art)
+            correctionUsed = true
+            if (mediaId != null) currentMediaId = mediaId
+            if (art != null && _state.value.albumArt == null) {
+                _state.value = _state.value.copy(albumArt = art)
+                extractAlbumColors(art)
+            }
             replaceCurrentTrack(newTrack)
             return
         }
@@ -290,10 +300,13 @@ class MediaTracker private constructor(context: Context) {
                 (newTrack.title != pending.title || newTrack.artist != pending.artist) &&
                 isSameSong(newTrack, pending)
             ) {
-                // Not on screen yet: a correction ("glass" → "玻璃") simply replaces it.
-                pendingTrack = newTrack
-                pendingMediaId = mediaId ?: pendingMediaId
-                if (art != null) pendingArt = art
+                // Not on screen yet: at the start of a song a correction ("glass" →
+                // "玻璃") replaces it; later it is a lyric line and is dropped.
+                if (rawPositionMs() < CORRECTION_WINDOW_MS) {
+                    pendingTrack = newTrack
+                    pendingMediaId = mediaId ?: pendingMediaId
+                }
+                if (art != null && pendingArt == null) pendingArt = art
                 return
             }
             if (current != null && (newTrack.title != current.title || newTrack.artist != current.artist) &&
@@ -311,6 +324,7 @@ class MediaTracker private constructor(context: Context) {
         if (current != null && newTrack.title == current.title && newTrack.artist == current.artist &&
             sameDuration(newTrack, current)
         ) {
+            if (currentMediaId == null && mediaId != null) currentMediaId = mediaId
             if (art != null && _state.value.albumArt == null) {
                 _state.value = _state.value.copy(albumArt = art)
                 extractAlbumColors(art)
@@ -325,6 +339,11 @@ class MediaTracker private constructor(context: Context) {
         trackChangePending = true
         handler.postDelayed(trackChangeRunnable, 600)
     }
+
+    /** Within 5 s of the song appearing and of its start (player position). */
+    private fun inCorrectionWindow(): Boolean =
+        SystemClock.elapsedRealtime() - trackShownAt < CORRECTION_WINDOW_MS &&
+            rawPositionMs() < CORRECTION_WINDOW_MS
 
     /** Puts [track] on screen in place of the current song and looks its lyrics up again. */
     private fun replaceCurrentTrack(track: TrackInfo) {
@@ -664,7 +683,8 @@ class MediaTracker private constructor(context: Context) {
     companion object {
         private const val CACHE_REFRESH_MS = 7L * 24 * 60 * 60 * 1000
         const val PREF_TRADITIONAL = "convert_traditional"
-        private val PLAYING_STATES = setOf(
+        /** States that count as playing for the listener (buffering / skipping included). */
+        internal val PLAYING_STATES = setOf(
             PlaybackState.STATE_PLAYING,
             PlaybackState.STATE_BUFFERING,
             PlaybackState.STATE_CONNECTING,
