@@ -54,6 +54,8 @@ class MediaTracker private constructor(context: Context) {
     /** Player's id of the song shown / about to be shown (YT Music: the video id). */
     private var currentMediaId: String? = null
     private var pendingMediaId: String? = null
+    /** When the current song was put on screen (elapsedRealtime). */
+    private var trackShownAt = 0L
     private var trackChangePending = false
     private var lyricsOffsetMs: Long = 0L
 
@@ -78,6 +80,7 @@ class MediaTracker private constructor(context: Context) {
         val art = pendingArt
         val current = _state.value.track
         if (track.title == current?.title && track.artist == current.artist && sameDuration(track, current)) return@Runnable
+        trackShownAt = SystemClock.elapsedRealtime()
 
         translationJob?.cancel()
         _state.value = _state.value.copy(
@@ -247,22 +250,21 @@ class MediaTracker private constructor(context: Context) {
             return
         }
         if (current != null && fillsIn(current, newTrack)) {
-            fetchJob?.cancel()
-            translationJob?.cancel()
-            _state.value = _state.value.copy(
-                track = newTrack,
-                lines = emptyList(),
-                currentIndex = -1,
-                currentWordIndex = -1,
-                status = LyricsStatus.LOADING,
-                source = "",
-                translatedLines = null,
-                detectedLanguage = null,
-                translationStatus = null,
-                switchingSource = false,
-                switchMessage = null
-            )
-            fetchLyrics(newTrack)
+            replaceCurrentTrack(newTrack)
+            return
+        }
+
+        // Right after a song starts, YT Music may first send one title ("glass") and
+        // a moment later the localized one ("玻璃") once its server answers. A change
+        // of the same song this early is a correction: take it and search again.
+        // Later changes are lyric-in-title players and stay ignored below.
+        if (current != null && !trackChangePending &&
+            SystemClock.elapsedRealtime() - trackShownAt < CORRECTION_WINDOW_MS &&
+            (newTrack.title != current.title || newTrack.artist != current.artist) &&
+            ((mediaId != null && mediaId == currentMediaId) || isSameSong(newTrack, current))
+        ) {
+            if (art != null && _state.value.albumArt == null) _state.value = _state.value.copy(albumArt = art)
+            replaceCurrentTrack(newTrack)
             return
         }
 
@@ -288,7 +290,10 @@ class MediaTracker private constructor(context: Context) {
                 (newTrack.title != pending.title || newTrack.artist != pending.artist) &&
                 isSameSong(newTrack, pending)
             ) {
-                if (art != null && pendingArt == null) pendingArt = art
+                // Not on screen yet: a correction ("glass" → "玻璃") simply replaces it.
+                pendingTrack = newTrack
+                pendingMediaId = mediaId ?: pendingMediaId
+                if (art != null) pendingArt = art
                 return
             }
             if (current != null && (newTrack.title != current.title || newTrack.artist != current.artist) &&
@@ -319,6 +324,26 @@ class MediaTracker private constructor(context: Context) {
         handler.removeCallbacks(trackChangeRunnable)
         trackChangePending = true
         handler.postDelayed(trackChangeRunnable, 600)
+    }
+
+    /** Puts [track] on screen in place of the current song and looks its lyrics up again. */
+    private fun replaceCurrentTrack(track: TrackInfo) {
+        fetchJob?.cancel()
+        translationJob?.cancel()
+        _state.value = _state.value.copy(
+            track = track,
+            lines = emptyList(),
+            currentIndex = -1,
+            currentWordIndex = -1,
+            status = LyricsStatus.LOADING,
+            source = "",
+            translatedLines = null,
+            detectedLanguage = null,
+            translationStatus = null,
+            switchingSource = false,
+            switchMessage = null
+        )
+        fetchLyrics(track)
     }
 
     /** [new] completes [old]: same title, and it adds the missing artist or duration. */
@@ -653,6 +678,8 @@ class MediaTracker private constructor(context: Context) {
         const val PREF_TRANSLATION_TARGET = "translation_target"
         const val PREF_TITLE_GUARD = "title_change_guard"
         private const val GUARD_MIN_POSITION_MS = 3_000L
+        /** Title changes this soon after a song appears are corrections, not lyrics. */
+        private const val CORRECTION_WINDOW_MS = 5_000L
 
         @Volatile
         private var instance: MediaTracker? = null
