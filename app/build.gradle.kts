@@ -11,8 +11,8 @@ android {
         applicationId = "com.autolyrics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 48
-        versionName = "1.13.2"
+        versionCode = 49
+        versionName = "1.14.0"
     }
 
     signingConfigs {
@@ -58,6 +58,9 @@ dependencies {
 
     // Android Auto - MediaBrowserService
     implementation("androidx.media:media:1.7.0")
+
+    // Android Auto connection state (省電模式)
+    implementation("androidx.car.app:app:1.4.0")
 
     // Networking
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

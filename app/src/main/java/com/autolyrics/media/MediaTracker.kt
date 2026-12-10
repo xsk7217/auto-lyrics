@@ -1,7 +1,9 @@
 package com.autolyrics.media
 
+import android.app.UiModeManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -21,6 +23,7 @@ import com.autolyrics.model.LyricsState
 import com.autolyrics.model.LyricsStatus
 import com.autolyrics.model.TrackInfo
 import com.autolyrics.util.AlbumColorExtractor
+import androidx.car.app.connection.CarConnection
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +39,102 @@ class MediaTracker private constructor(context: Context) {
 
     private val _state = MutableStateFlow(LyricsState())
     val state: StateFlow<LyricsState> = _state.asStateFlow()
+
+    // --- Power saving -----------------------------------------------------
+    // With 省電模式 on, nothing is tracked (no position polling, no lyrics
+    // lookups, no translation) unless Android Auto is connected or one of the
+    // app's screens is open. The session listener itself stays registered: it
+    // costs next to nothing and lets the app catch up the moment either starts.
+
+    private val appContext: Context = context.applicationContext
+    /** Android Auto per Google's car connection library; null = no answer yet. */
+    private var carConnectionType: Int? = null
+    /** Android Auto bound our browser service (cleared when the car disconnects). */
+    private var carClientBound = false
+    private var visibleScreens = 0
+
+    /** True while the app does its work (lyrics, position, translation). */
+    var isWorking: Boolean = true
+        private set
+
+    /** Whether Android Auto looks connected, for the settings page. */
+    val isCarConnected: Boolean
+        get() = (carConnectionType ?: CarConnection.CONNECTION_TYPE_NOT_CONNECTED) != CarConnection.CONNECTION_TYPE_NOT_CONNECTED ||
+            carClientBound || isCarUiMode()
+
+    private fun isCarUiMode(): Boolean = try {
+        (appContext.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType ==
+            Configuration.UI_MODE_TYPE_CAR
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun computeWorking(): Boolean =
+        !prefs.getBoolean(PREF_POWER_SAVE, true) ||
+            // No answer from the car library (yet / unsupported): never risk the car feature.
+            carConnectionType == null ||
+            isCarConnected ||
+            visibleScreens > 0
+
+    /** Re-evaluates; returns whether the app is working now. */
+    private fun updateWorking(): Boolean {
+        val now = computeWorking()
+        if (now == isWorking) return now
+        isWorking = now
+        if (now) {
+            // Catch up with whatever is playing right now.
+            activeController?.let { c ->
+                handleMetadataChanged(c.metadata)
+                handlePlaybackStateChanged(c.playbackState)
+            }
+        } else {
+            sleep()
+        }
+        return now
+    }
+
+    /** Stops all work and forgets the song, so waking up starts from scratch. */
+    private fun sleep() {
+        handler.removeCallbacks(positionChecker)
+        handler.removeCallbacks(trackChangeRunnable)
+        trackChangePending = false
+        pendingTrack = null
+        fetchJob?.cancel()
+        prefetchJob?.cancel()
+        translationJob?.cancel()
+        switchJob?.cancel()
+        artJob?.cancel()
+        currentMediaId = null
+        _state.value = LyricsState(offsetMs = lyricsOffsetMs)
+    }
+
+    /** A screen of the app (main, full-screen lyrics, settings) became visible / hidden. */
+    fun setScreenVisible(visible: Boolean) {
+        visibleScreens = (visibleScreens + if (visible) 1 else -1).coerceAtLeast(0)
+        updateWorking()
+    }
+
+    /** Android Auto connected to the browser service. */
+    fun onCarClientBound() {
+        carClientBound = true
+        updateWorking()
+    }
+
+    fun onPowerSettingsChanged() {
+        updateWorking()
+    }
+
+    private fun observeCarConnection() {
+        try {
+            CarConnection(appContext).type.observeForever { type ->
+                carConnectionType = type
+                if (type == CarConnection.CONNECTION_TYPE_NOT_CONNECTED) carClientBound = false
+                updateWorking()
+            }
+        } catch (_: Exception) {
+            // Library unavailable: carConnectionType stays null, so the app keeps working.
+        }
+    }
 
     private var activeController: MediaController? = null
     private var lastPositionMs: Long = 0
@@ -64,6 +163,8 @@ class MediaTracker private constructor(context: Context) {
     init {
         lyricsOffsetMs = prefs.getLong("lyrics_offset_ms", 0L)
         _state.value = _state.value.copy(offsetMs = lyricsOffsetMs)
+        // LiveData must be observed on the main thread, after construction.
+        handler.post { observeCarConnection() }
     }
 
     private val positionChecker = object : Runnable {
@@ -220,6 +321,7 @@ class MediaTracker private constructor(context: Context) {
 
     private fun handleMetadataChanged(metadata: MediaMetadata?) {
         if (metadata == null) return
+        if (!isWorking && !updateWorking()) return
 
         // An empty string must fall through too (YT Music sometimes sends "" first).
         fun field(key: String) = metadata.getString(key)?.takeIf { it.isNotBlank() }
@@ -408,6 +510,7 @@ class MediaTracker private constructor(context: Context) {
 
     private fun handlePlaybackStateChanged(pbState: PlaybackState?) {
         if (pbState == null) return
+        if (!isWorking && !updateWorking()) return
 
         // Buffering / skipping between songs is still "playing" to the listener.
         // Reporting it as paused made our own session flip PAUSED → PLAYING on
@@ -697,6 +800,7 @@ class MediaTracker private constructor(context: Context) {
         const val PREF_TRANSLATION = "translation_enabled"
         const val PREF_TRANSLATION_TARGET = "translation_target"
         const val PREF_TITLE_GUARD = "title_change_guard"
+        const val PREF_POWER_SAVE = "power_save"
         private const val GUARD_MIN_POSITION_MS = 3_000L
         /** Title changes this soon after a song appears are corrections, not lyrics. */
         private const val CORRECTION_WINDOW_MS = 5_000L

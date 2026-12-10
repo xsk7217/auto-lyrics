@@ -29,6 +29,18 @@ import java.util.Collections
 /** Phone settings: pick lyrics sources (checkbox) and their order (drag). */
 class LyricsSourcesActivity : AppCompatActivity() {
 
+    // 省電模式: the app only tracks songs while Android Auto or one of its screens is on.
+    override fun onStart() {
+        super.onStart()
+        com.autolyrics.media.MediaTracker.getInstance(this).setScreenVisible(true)
+    }
+
+    override fun onStop() {
+        com.autolyrics.media.MediaTracker.getInstance(this).setScreenVisible(false)
+        super.onStop()
+    }
+
+
     private lateinit var prefs: SharedPreferences
     private val entries = mutableListOf<LyricsProviders.Entry>()
     private lateinit var adapter: SourceAdapter
@@ -119,9 +131,28 @@ class LyricsSourcesActivity : AppCompatActivity() {
             MediaTracker.getInstance(this).refetchCurrent()
         }
         bindSwitch(R.id.switch_title_guard, MediaTracker.PREF_TITLE_GUARD)
+        bindSwitch(R.id.switch_power_save, MediaTracker.PREF_POWER_SAVE) {
+            MediaTracker.getInstance(this).onPowerSettingsChanged()
+            showPowerStatus()
+        }
+        showPowerStatus()
 
         findViewById<TextView>(R.id.tv_traditional_status).text =
             if (ChineseConverter.isAvailable) "此手機支援簡轉繁" else "此手機的系統不支援簡轉繁，開關無效"
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showPowerStatus()
+    }
+
+    /** Explains the power-saving switch and shows whether Android Auto is seen as connected. */
+    private fun showPowerStatus() {
+        val tracker = MediaTracker.getInstance(this)
+        val car = if (tracker.isCarConnected) "已連接" else "未連接"
+        findViewById<TextView>(R.id.tv_power_status).text =
+            "開啟時，沒接 Android Auto 又沒打開 App，就不追播放進度、不抓歌詞也不翻譯；" +
+                "Pixel 聽聲辨曲紀錄照常記錄。目前 Android Auto：$car"
     }
 
     private fun bindSwitch(id: Int, key: String, onChange: (() -> Unit)? = null) {

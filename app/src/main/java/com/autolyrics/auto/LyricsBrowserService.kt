@@ -147,6 +147,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         private const val SUBTITLE_KARAOKE_WINDOW_MS = 300L
         private const val SESSION_REFRESH_MS = 1500L
         private const val POSITION_DRIFT_MS = 2000L
+        private const val IDLE_LOOP_MS = 10_000L
         private const val PLAIN_LOOP_DELAY_MS = 2000L
     }
 
@@ -179,14 +180,15 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
 
         scope.launch {
             while (isActive) {
-                delay(200)
-                updateSubtitleKaraoke()
+                // Asleep (省電模式, no car): check rarely instead of 5× a second.
+                delay(if (mediaTracker.isWorking) 200 else IDLE_LOOP_MS)
+                if (mediaTracker.isWorking) updateSubtitleKaraoke()
             }
         }
 
         scope.launch {
             while (isActive) {
-                delay(PLAIN_LOOP_DELAY_MS)
+                delay(if (mediaTracker.isWorking) PLAIN_LOOP_DELAY_MS else IDLE_LOOP_MS)
                 val state = mediaTracker.state.value
                 if (state.isPlaying && state.status == LyricsStatus.PLAIN_ONLY && state.lines.isNotEmpty()) {
                     throttledNotifyChildren(state)
@@ -196,7 +198,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
 
         scope.launch {
             while (isActive) {
-                delay(SESSION_REFRESH_MS)
+                delay(if (mediaTracker.isWorking) SESSION_REFRESH_MS else IDLE_LOOP_MS)
                 val state = mediaTracker.state.value
                 if (state.isPlaying && state.track != null) {
                     mediaSession.isActive = true
@@ -239,6 +241,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         // only Android Auto itself can turn them off.
         if (limit > 0) browseActionsSupported = true
         else if (clientPackageName == AA_PACKAGE) browseActionsSupported = false
+        if (clientPackageName == AA_PACKAGE) mediaTracker.onCarClientBound()
         rememberClient(clientPackageName, limit)
         if (!browseActionsSupported) return BrowserRoot(ROOT_ID, null)
 

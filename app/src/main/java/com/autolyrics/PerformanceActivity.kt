@@ -35,6 +35,18 @@ import kotlinx.coroutines.launch
 
 class PerformanceActivity : AppCompatActivity() {
 
+    // 省電模式: the app only tracks songs while Android Auto or one of its screens is on.
+    override fun onStart() {
+        super.onStart()
+        com.autolyrics.media.MediaTracker.getInstance(this).setScreenVisible(true)
+    }
+
+    override fun onStop() {
+        com.autolyrics.media.MediaTracker.getInstance(this).setScreenVisible(false)
+        super.onStop()
+    }
+
+
     private lateinit var mediaTracker: MediaTracker
     private lateinit var root: FrameLayout
     private lateinit var albumBg: ImageView

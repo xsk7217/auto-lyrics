@@ -213,6 +213,22 @@
                 android:text="例如 YT Music Morphe 開啟第三方歌詞時。歌曲長度、專輯沒變且持續播放中，就視為同一首歌，不重抓歌詞。"
                 android:textColor="#8888AA"
                 android:textSize="12sp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switch_power_save"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="省電模式：只在連接 Android Auto 或打開 App 時運作"
+                android:textColor="#CCCCDD"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tv_power_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="#8888AA"
+                android:textSize="12sp" />
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 </LinearLayout>

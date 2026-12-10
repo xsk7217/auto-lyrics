@@ -47,6 +47,13 @@ import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
+    // 省電模式: the app only tracks songs while Android Auto or one of its screens is on.
+    override fun onStart() {
+        super.onStart()
+        com.autolyrics.media.MediaTracker.getInstance(this).setScreenVisible(true)
+    }
+
+
     private lateinit var mediaTracker: MediaTracker
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private lateinit var rootLayout: View
@@ -809,6 +816,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         // Nothing to animate while the screen isn't visible (battery).
         plainScrollAnimator?.pause()
+        com.autolyrics.media.MediaTracker.getInstance(this).setScreenVisible(false)
         super.onStop()
     }
 
