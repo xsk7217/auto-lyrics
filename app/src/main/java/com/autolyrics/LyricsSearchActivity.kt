@@ -33,6 +33,18 @@ import kotlinx.coroutines.withContext
  */
 class LyricsSearchActivity : AppCompatActivity() {
 
+    // 省電模式: the app only tracks songs while Android Auto or one of its screens is on.
+    override fun onStart() {
+        super.onStart()
+        com.autolyrics.media.MediaTracker.getInstance(this).setScreenVisible(true)
+    }
+
+    override fun onStop() {
+        com.autolyrics.media.MediaTracker.getInstance(this).setScreenVisible(false)
+        super.onStop()
+    }
+
+
     private lateinit var prefs: SharedPreferences
     private lateinit var etTitle: EditText
     private lateinit var etArtist: EditText

@@ -147,7 +147,8 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         private const val SUBTITLE_KARAOKE_WINDOW_MS = 300L
         private const val SESSION_REFRESH_MS = 1500L
         private const val POSITION_DRIFT_MS = 2000L
-        private const val IDLE_LOOP_MS = 10_000L
+        /** Loop pace while asleep: cheap, yet the car catches up within a second. */
+        private const val IDLE_LOOP_MS = 1_000L
         private const val PLAIN_LOOP_DELAY_MS = 2000L
     }
 

@@ -76,36 +76,56 @@ class MediaTracker private constructor(context: Context) {
             isCarConnected ||
             visibleScreens > 0
 
-    /** Re-evaluates; returns whether the app is working now. */
+    private val sleepCheck = Runnable { if (!computeWorking() && isWorking) { isWorking = false; sleep() } }
+
+    /**
+     * Re-evaluates; returns whether the app is working now. Waking is
+     * immediate, falling asleep waits [SLEEP_DELAY_MS] (a screen rotating or
+     * a theme change briefly has no screen open).
+     */
     private fun updateWorking(): Boolean {
         val now = computeWorking()
+        if (now) handler.removeCallbacks(sleepCheck)
         if (now == isWorking) return now
-        isWorking = now
-        if (now) {
-            // Catch up with whatever is playing right now.
-            activeController?.let { c ->
-                handleMetadataChanged(c.metadata)
-                handlePlaybackStateChanged(c.playbackState)
-            }
-        } else {
-            sleep()
+        if (!now) {
+            handler.removeCallbacks(sleepCheck)
+            handler.postDelayed(sleepCheck, SLEEP_DELAY_MS)
+            return isWorking
         }
-        return now
+        isWorking = true
+        // Catch up with whatever is playing right now.
+        activeController?.let { c ->
+            handleMetadataChanged(c.metadata)
+            handlePlaybackStateChanged(c.playbackState)
+        }
+        // Work cut short by sleep(): finish it for the song that is still shown.
+        val s = _state.value
+        val track = s.track
+        if (track != null && !trackChangePending) {
+            if (s.status == LyricsStatus.LOADING && fetchJob?.isActive != true) fetchLyrics(track)
+            else if (s.lines.isNotEmpty() && s.translatedLines == null && s.translationStatus == null) {
+                translateIfNeeded(s.lines, track)
+            }
+        }
+        return true
     }
 
-    /** Stops all work and forgets the song, so waking up starts from scratch. */
+    /**
+     * Stops all work. The song and its lyrics stay, so waking up mid-song
+     * doesn't mistake a lyric-in-title line for a new song.
+     */
     private fun sleep() {
         handler.removeCallbacks(positionChecker)
         handler.removeCallbacks(trackChangeRunnable)
         trackChangePending = false
         pendingTrack = null
+        pendingArt = null
         fetchJob?.cancel()
         prefetchJob?.cancel()
         translationJob?.cancel()
         switchJob?.cancel()
         artJob?.cancel()
-        currentMediaId = null
-        _state.value = LyricsState(offsetMs = lyricsOffsetMs)
+        _state.value = _state.value.copy(translationStatus = null, switchingSource = false)
     }
 
     /** A screen of the app (main, full-screen lyrics, settings) became visible / hidden. */
@@ -127,8 +147,13 @@ class MediaTracker private constructor(context: Context) {
     private fun observeCarConnection() {
         try {
             CarConnection(appContext).type.observeForever { type ->
+                val wasConnected = carConnectionType.let {
+                    it != null && it != CarConnection.CONNECTION_TYPE_NOT_CONNECTED
+                }
                 carConnectionType = type
-                if (type == CarConnection.CONNECTION_TYPE_NOT_CONNECTED) carClientBound = false
+                // Only a connected → disconnected change clears it: a first answer of
+                // "not connected" may be wrong while Android Auto is in fact bound.
+                if (wasConnected && type == CarConnection.CONNECTION_TYPE_NOT_CONNECTED) carClientBound = false
                 updateWorking()
             }
         } catch (_: Exception) {
@@ -801,6 +826,7 @@ class MediaTracker private constructor(context: Context) {
         const val PREF_TRANSLATION_TARGET = "translation_target"
         const val PREF_TITLE_GUARD = "title_change_guard"
         const val PREF_POWER_SAVE = "power_save"
+        private const val SLEEP_DELAY_MS = 2_000L
         private const val GUARD_MIN_POSITION_MS = 3_000L
         /** Title changes this soon after a song appears are corrections, not lyrics. */
         private const val CORRECTION_WINDOW_MS = 5_000L
