@@ -61,6 +61,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
     private var buildingSubPage = false
     private var displayedSource: String? = null
     private var displayedSwitchMessage: String? = null
+    private var displayedLines: List<LyricLine>? = null
 
     /** When set, lyric rows get this as their Android Auto group (section) title. */
     private var currentGroupTitle: String? = null
@@ -988,10 +989,14 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         }
 
         val win = computeWindow(state)
+        // A different list of lines (new source, ♪ switch, Traditional switch…) can keep
+        // the same window indices, so the list itself is compared too.
         val sourceChanged = state.source != displayedSource ||
-            state.switchMessage != displayedSwitchMessage
+            state.switchMessage != displayedSwitchMessage ||
+            state.lines !== displayedLines
         displayedSource = state.source
         displayedSwitchMessage = state.switchMessage
+        displayedLines = state.lines
         if (sourceChanged) {
             // New lyrics from "換來源重抓" can keep the same window indices.
             displayedWindowStart = -1

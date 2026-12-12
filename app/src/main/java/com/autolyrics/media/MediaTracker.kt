@@ -703,11 +703,15 @@ class MediaTracker private constructor(context: Context) {
         scope.launch(Dispatchers.IO) {
             val cached = lyricsCache.get(track.title, track.artist)
             withContext(Dispatchers.Main) {
-                if (_state.value.track != track) return@withContext
-                if (cached == null) {
-                    // Not stored (e.g. nothing found yet): nothing to re-apply.
-                    return@withContext
-                }
+                val now = _state.value
+                if (now.track != track) return@withContext
+                // Not stored (nothing found yet) or a lookup is still running: it will
+                // pick the new setting up itself, and must not be overwritten here.
+                if (cached == null) return@withContext
+                if (now.status != LyricsStatus.FOUND && now.status != LyricsStatus.PLAIN_ONLY) return@withContext
+                if (now.switchingSource) return@withContext
+                // The stored entry must be the lyrics on screen (not an older source).
+                if (!now.source.startsWith(cached.source)) return@withContext
                 val lines = finalizeLines(cached.lines)
                 translationJob?.cancel()
                 _state.value = _state.value.copy(
