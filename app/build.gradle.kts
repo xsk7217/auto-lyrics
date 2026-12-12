@@ -11,8 +11,8 @@ android {
         applicationId = "com.autolyrics"
         minSdk = 26
         targetSdk = 34
-        versionCode = 51
-        versionName = "1.14.2"
+        versionCode = 52
+        versionName = "1.14.3"
     }
 
     signingConfigs {
