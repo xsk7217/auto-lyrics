@@ -108,6 +108,9 @@ class LyricsSourcesActivity : AppCompatActivity() {
 
         bindSwitch(R.id.switch_lyrics_title, "aa_lyrics_as_title")
         bindSwitch(R.id.switch_compact_header, "aa_compact_header")
+        bindSwitch(R.id.switch_hide_breaks, MediaTracker.PREF_HIDE_BREAKS) {
+            MediaTracker.getInstance(this).onDisplaySettingsChanged()
+        }
         val tapModes = mapOf(
             R.id.rb_tap_auto to LyricsBrowserService.TAP_MODE_AUTO,
             R.id.rb_tap_folder to LyricsBrowserService.TAP_MODE_FOLDER,

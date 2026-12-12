@@ -136,6 +136,15 @@
                 android:textColor="#CCCCDD"
                 android:textSize="14sp" />
 
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switch_hide_breaks"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="隱藏 ♪ 間奏標記（只顯示有歌詞的句子）"
+                android:textColor="#CCCCDD"
+                android:textSize="14sp" />
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

@@ -681,8 +681,48 @@ class MediaTracker private constructor(context: Context) {
     }
 
     /** Applies display-time conversions (Simplified → Traditional Chinese). */
-    private fun finalizeLines(lines: List<LyricLine>): List<LyricLine> =
-        if (prefs.getBoolean(PREF_TRADITIONAL, true)) ChineseConverter.linesToTraditional(lines) else lines
+    private fun finalizeLines(lines: List<LyricLine>): List<LyricLine> {
+        val shown = if (prefs.getBoolean(PREF_HIDE_BREAKS, true)) withoutBreaks(lines) else lines
+        return if (prefs.getBoolean(PREF_TRADITIONAL, true)) ChineseConverter.linesToTraditional(shown) else shown
+    }
+
+    /**
+     * Drops the empty / ♪ lines LRC files put between phrases to mark "nobody
+     * sings here". Done once per song when it is shown; the cache keeps the
+     * original lines, so the switch can be flipped back any time.
+     */
+    private fun withoutBreaks(lines: List<LyricLine>): List<LyricLine> {
+        val kept = lines.filter { !BREAK_LINE.matches(it.text) }
+        // Never leave a song with nothing to show.
+        return if (kept.isEmpty()) lines else kept
+    }
+
+    /** Re-applies display settings (hide ♪, Simplified → Traditional) to the lyrics on screen. */
+    fun onDisplaySettingsChanged() {
+        val track = _state.value.track ?: return
+        scope.launch(Dispatchers.IO) {
+            val cached = lyricsCache.get(track.title, track.artist)
+            withContext(Dispatchers.Main) {
+                if (_state.value.track != track) return@withContext
+                if (cached == null) {
+                    // Not stored (e.g. nothing found yet): nothing to re-apply.
+                    return@withContext
+                }
+                val lines = finalizeLines(cached.lines)
+                translationJob?.cancel()
+                _state.value = _state.value.copy(
+                    lines = lines,
+                    currentIndex = -1,
+                    currentWordIndex = -1,
+                    translatedLines = null,
+                    detectedLanguage = null,
+                    translationStatus = null
+                )
+                if (_state.value.status == LyricsStatus.FOUND) updateCurrentPosition()
+                translateIfNeeded(lines, track)
+            }
+        }
+    }
 
     /** Forgets the current lyrics and fetches them again (used after settings change). */
     fun refetchCurrent() {
@@ -826,6 +866,9 @@ class MediaTracker private constructor(context: Context) {
         const val PREF_TRANSLATION_TARGET = "translation_target"
         const val PREF_TITLE_GUARD = "title_change_guard"
         const val PREF_POWER_SAVE = "power_save"
+        const val PREF_HIDE_BREAKS = "hide_breaks"
+        /** Blank, or nothing but ♪ ♫ ♬ and spaces. */
+        private val BREAK_LINE = Regex("^[\\s♪♫♬]*$")
         private const val SLEEP_DELAY_MS = 2_000L
         private const val GUARD_MIN_POSITION_MS = 3_000L
         /** Title changes this soon after a song appears are corrections, not lyrics. */

@@ -206,8 +206,17 @@ class PerformanceActivity : AppCompatActivity() {
             lastRenderedIndex = -1
             lastRenderedWord = -1
             prevLine.text = ""
-            currentLine.text = "♪"
-            nextLine.text = ""
+            if (idx < 0 && lines.isNotEmpty() &&
+                getSharedPreferences("auto_lyrics_prefs", MODE_PRIVATE)
+                    .getBoolean(MediaTracker.PREF_HIDE_BREAKS, true)
+            ) {
+                // Intro: no ♪, just the first line waiting below.
+                currentLine.text = ""
+                nextLine.text = lines[0].text
+            } else {
+                currentLine.text = "♪"
+                nextLine.text = ""
+            }
             return
         }
 
