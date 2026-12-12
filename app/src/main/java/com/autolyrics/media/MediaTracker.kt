@@ -682,50 +682,30 @@ class MediaTracker private constructor(context: Context) {
 
     /** Applies display-time conversions (Simplified → Traditional Chinese). */
     private fun finalizeLines(lines: List<LyricLine>): List<LyricLine> {
-        val shown = if (prefs.getBoolean(PREF_HIDE_BREAKS, true)) withoutBreaks(lines) else lines
+        val shown = withoutBreaks(lines)
         return if (prefs.getBoolean(PREF_TRADITIONAL, true)) ChineseConverter.linesToTraditional(shown) else shown
     }
 
     /**
-     * Drops the empty / ♪ lines LRC files put between phrases to mark "nobody
-     * sings here". Done once per song when it is shown; the cache keeps the
-     * original lines, so the switch can be flipped back any time.
+     * LRC files put an empty line between phrases to mark "nobody sings here".
+     * Those are dropped, except a gap of [BREAK_KEEP_MS] or more (a real intro /
+     * instrumental), which keeps one ♪ so it is clear the song is still going.
+     * Done once per song when it is shown; the cache keeps the original lines.
      */
     private fun withoutBreaks(lines: List<LyricLine>): List<LyricLine> {
-        val kept = lines.filter { !BREAK_LINE.matches(it.text) }
-        // Never leave a song with nothing to show.
-        return if (kept.isEmpty()) lines else kept
-    }
-
-    /** Re-applies display settings (hide ♪, Simplified → Traditional) to the lyrics on screen. */
-    fun onDisplaySettingsChanged() {
-        val track = _state.value.track ?: return
-        scope.launch(Dispatchers.IO) {
-            val cached = lyricsCache.get(track.title, track.artist)
-            withContext(Dispatchers.Main) {
-                val now = _state.value
-                if (now.track != track) return@withContext
-                // Not stored (nothing found yet) or a lookup is still running: it will
-                // pick the new setting up itself, and must not be overwritten here.
-                if (cached == null) return@withContext
-                if (now.status != LyricsStatus.FOUND && now.status != LyricsStatus.PLAIN_ONLY) return@withContext
-                if (now.switchingSource) return@withContext
-                // The stored entry must be the lyrics on screen (not an older source).
-                if (!now.source.startsWith(cached.source)) return@withContext
-                val lines = finalizeLines(cached.lines)
-                translationJob?.cancel()
-                _state.value = _state.value.copy(
-                    lines = lines,
-                    currentIndex = -1,
-                    currentWordIndex = -1,
-                    translatedLines = null,
-                    detectedLanguage = null,
-                    translationStatus = null
-                )
-                if (_state.value.status == LyricsStatus.FOUND) updateCurrentPosition()
-                translateIfNeeded(lines, track)
+        val out = ArrayList<LyricLine>(lines.size)
+        for ((i, line) in lines.withIndex()) {
+            if (!BREAK_LINE.matches(line.text)) {
+                out += line
+                continue
             }
+            val next = lines.getOrNull(i + 1) ?: continue          // end of the song: nothing to wait for
+            val longGap = next.timeMs - line.timeMs >= BREAK_KEEP_MS
+            val afterBreak = out.lastOrNull()?.let { BREAK_LINE.matches(it.text) } == true
+            if (longGap && !afterBreak) out += LyricLine(line.timeMs, "♪")
         }
+        // Never leave a song with nothing to show.
+        return if (out.none { !BREAK_LINE.matches(it.text) }) lines else out
     }
 
     /** Forgets the current lyrics and fetches them again (used after settings change). */
@@ -870,7 +850,8 @@ class MediaTracker private constructor(context: Context) {
         const val PREF_TRANSLATION_TARGET = "translation_target"
         const val PREF_TITLE_GUARD = "title_change_guard"
         const val PREF_POWER_SAVE = "power_save"
-        const val PREF_HIDE_BREAKS = "hide_breaks"
+        /** A gap this long (ms) between two lyric lines keeps a ♪. */
+        const val BREAK_KEEP_MS = 5_000L
         /** Blank, or nothing but ♪ ♫ ♬ and spaces. */
         private val BREAK_LINE = Regex("^[\\s♪♫♬]*$")
         private const val SLEEP_DELAY_MS = 2_000L
