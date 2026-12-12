@@ -989,7 +989,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         }
 
         val win = computeWindow(state)
-        // A different list of lines (new source, ♪ switch, Traditional switch…) can keep
+        // A different list of lines (new source, Traditional switch…) can keep
         // the same window indices, so the list itself is compared too.
         val sourceChanged = state.source != displayedSource ||
             state.switchMessage != displayedSwitchMessage ||
