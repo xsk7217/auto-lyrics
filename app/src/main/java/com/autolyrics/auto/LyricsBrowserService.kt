@@ -62,7 +62,6 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
     private var displayedSource: String? = null
     private var displayedSwitchMessage: String? = null
     private var displayedLines: List<LyricLine>? = null
-    private var displayedTranslated: List<String>? = null
 
     /** When set, lyric rows get this as their Android Auto group (section) title. */
     private var currentGroupTitle: String? = null
@@ -89,7 +88,6 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
                 PREF_TAP_MODE -> {
                     tapMode = sp.getString(key, TAP_MODE_AUTO) ?: TAP_MODE_AUTO
                     forceRefresh()
-                    notifyChildrenChanged(ALL_ID)
                 }
                 "aa_lyrics_as_title" -> {
                     aaLyricsAsTitle = sp.getBoolean(key, true)
@@ -108,9 +106,6 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
 
         private const val ROOT_ID = "root"
         private const val LYRICS_ID = "lyrics"
-        /** Third tab: every line of the song, to scroll back and forward. */
-        private const val ALL_ID = "all_lyrics"
-        private const val ALL_MAX_ROWS = 400
         private const val JUMP_PREFIX = "jump_"
         private const val SWITCH_PREFIX = "switch_"
         private const val PREF_CLIENT_INFO = "aa_client_info"
@@ -318,11 +313,6 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
         }
         val index = parentId.removePrefix(JUMP_PREFIX).substringBefore('_').toIntOrNull() ?: return
         seekToLine(index)
-        // Folder rows carry pageGen: refresh the full list so the next tap on the
-        // same line has a new id and is not mistaken for a reload.
-        if (effectiveTapMode() == TAP_MODE_FOLDER) {
-            handler.postDelayed({ notifyChildrenChanged(ALL_ID) }, JUMP_REFRESH_DELAY_MS)
-        }
     }
 
     private fun notifyLyricsPages() {
@@ -350,17 +340,9 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
             return
         }
 
-        if (parentId == ALL_ID) {
-            buildingSubPage = false
-            buildAllLyrics(state, items)
-            result.sendResult(items)
-            return
-        }
-
         if (parentId == ROOT_ID) {
-            // Tabs: lyrics first so Android Auto opens on it, then the whole song, then sync.
+            // Two tabs: lyrics first so Android Auto opens on it, then sync.
             items.add(buildBrowsableItem(LYRICS_ID, "Lyrics", ""))
-            items.add(buildBrowsableItem(ALL_ID, "全部歌詞", ""))
             items.add(buildBrowsableItem(SYNC_MENU_ID, "⟳ Sync", "Adjust offset"))
             result.sendResult(items)
             return
@@ -436,41 +418,6 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
     private fun addSwitchStatus(state: LyricsState, items: MutableList<MediaBrowserCompat.MediaItem>) {
         val message = if (state.switchingSource) "換來源中…" else state.switchMessage ?: "換來源中…"
         items.add(buildTextItem("switch_status", "⟳ $message"))
-    }
-
-    /**
-     * The whole song as one list (scroll back to lines already sung, or ahead).
-     * Android Auto cannot scroll a list to "now", so this page is not redrawn on
-     * every line: only when the song, its lyrics or a translation changes.
-     * Tapping a row does what a row on the Lyrics tab does (jump to that line).
-     */
-    private fun buildAllLyrics(state: LyricsState, items: MutableList<MediaBrowserCompat.MediaItem>) {
-        when (state.status) {
-            LyricsStatus.NO_MEDIA -> { items.add(buildTextItem("no_media", "Play a song to see lyrics")); return }
-            LyricsStatus.LOADING -> { items.add(buildTextItem("loading", "Loading lyrics…")); return }
-            LyricsStatus.NOT_FOUND -> { items.add(buildTextItem("not_found", "No lyrics found for this track")); return }
-            LyricsStatus.ERROR -> { items.add(buildTextItem("error", "Error loading lyrics")); return }
-            else -> Unit
-        }
-        if (state.lines.isEmpty()) {
-            items.add(buildTextItem("empty", "♪"))
-            return
-        }
-        state.track?.let { t ->
-            currentGroupTitle = if (t.artist.isNotBlank()) "${t.title}  ·  ${t.artist}" else t.title
-        }
-        val synced = state.status == LyricsStatus.FOUND
-        for (i in 0 until minOf(state.lines.size, ALL_MAX_ROWS)) {
-            val line = state.lines[i]
-            val text = line.text.ifBlank { "♪" }
-            val trans = state.translatedLines?.getOrNull(i)?.takeIf { it.isNotBlank() }
-            items += if (synced) {
-                // The time in front tells where in the song a line is.
-                buildLyricRow(i, "${formatTime(line.timeMs)}   $text", trans)
-            } else {
-                buildTextItem("line_$i", "    $text", pad = true, subtitle = trans)
-            }
-        }
     }
 
     private fun buildSyncMenu(
@@ -1037,9 +984,7 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
             handler.removeCallbacksAndMessages(null)
             pendingNotify = false
             resetKaraokeState()
-            displayedTranslated = state.translatedLines
             notifyLyricsPages()
-            notifyChildrenChanged(ALL_ID)
             return
         }
 
@@ -1057,11 +1002,6 @@ class LyricsBrowserService : MediaBrowserServiceCompat() {
             displayedWindowStart = -1
             displayedWindowEnd = -1
         }
-        // The full list only changes with the lines themselves, their status or a translation.
-        if (sourceChanged || statusChanged || state.translatedLines !== displayedTranslated) {
-            notifyChildrenChanged(ALL_ID)
-        }
-        displayedTranslated = state.translatedLines
         val windowChanged = win.start != displayedWindowStart || win.end != displayedWindowEnd
         val lineChanged = win.currentIdx != displayedCurrentIdx
         val karaokeActive = aaKaraokeEnabled && state.status == LyricsStatus.FOUND
